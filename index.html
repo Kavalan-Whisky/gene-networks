@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>基因調控網絡模擬器｜開關與振盪器</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#0f172a;color:#e2e8f0;line-height:1.55}
+header,main,footer{max-width:1080px;margin:auto;padding:16px}h1{font-size:1.55rem;margin:.2em 0}h2{font-size:1.1rem;margin:.2em 0 .5em}
+.sub{color:#94a3b8}.grid{display:grid;gap:14px}@media(min-width:820px){.grid{grid-template-columns:1fr 1fr}.wide{grid-column:1/-1}}
+.card{background:#1e293b;border:1px solid #334155;border-radius:14px;padding:14px}canvas{width:100%;height:auto;display:block;background:#020617;border-radius:10px;touch-action:none}
+button,select,input{font:inherit}button{background:#2563eb;color:#fff;border:0;border-radius:9px;padding:9px 13px;margin:3px;cursor:pointer}button.alt{background:#334155}button.warn{background:#b45309}button.on{background:#059669}
+label{display:block;margin:9px 0 2px;color:#cbd5e1}input[type=range]{width:100%}select{background:#0f172a;color:#fff;border:1px solid #475569;border-radius:8px;padding:8px;max-width:100%}
+.val{color:#38bdf8;font-variant-numeric:tabular-nums}.note{color:#94a3b8;font-size:.92rem}.stat{display:flex;flex-wrap:wrap;gap:8px}.pill{background:#0f172a;border:1px solid #334155;border-radius:999px;padding:4px 10px}
+footer{color:#94a3b8;font-size:.88rem;border-top:1px solid #334155}code{color:#7dd3fc}.edgeRow{display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid #334155}
+</style></head><body>
+<header><h1>🧬 基因調控網絡模擬器</h1>
+<p class="sub">互斥抑制形成「雙穩態開關」，三基因環狀抑制形成「 repressilator 振盪器」。用 Hill 函數常微分方程（ODE）+ RK4 積分即時模擬，可編輯網絡、敲除／過表達基因。</p></header>
+<main class="grid">
+<section class="card wide"><h2>預設網絡</h2>
+<button data-preset="toggle">🔀 雙穩態開關（A ⊣ B、 B ⊣ A）</button>
+<button data-preset="repressilator">🔄 Repressilator 振盪器（A⊣B⊣C⊣A）</button>
+<button data-preset="activator">📈 自我活化（正回饋）</button>
+<button data-preset="cascade">➡️ 活化級聯 A→B→C</button>
+<p class="note" id="presetDesc"></p>
+<div>
+<button id="playBtn">⏸ 暫停</button><button id="resetBtn" class="alt">↺ 重置</button>
+<button id="pulseBtn" class="warn">⚡ 脈衝擾動（翻轉狀態）</button>
+<label>模擬速度 <span class="val" id="speedVal">1×</span></label>
+<input id="speed" type="range" min="0.25" max="4" step="0.25" value="1">
+</div>
+<div class="stat"><span class="pill">時間 t = <b id="timeV">0.0</b></span><span class="pill" id="steadyV">尚未達穩態</span><span class="pill" id="exprV"></span></div>
+</section>
+
+<section class="card"><h2>網絡圖（點選基因）</h2><canvas id="netCv" width="520" height="380" aria-label="基因網絡圖"></canvas>
+<p class="note">圓圈亮度 ∝ 表達量；紅色平頭箭頭＝抑制（⊣），綠色箭頭＝活化（→）。點選節點可對它做敲除／過表達。</p>
+<p>已選基因：<b id="selName">A</b></p>
+<button id="koBtn" class="warn">🧯 敲除（knock-out）</button>
+<button id="oeBtn">🚀 過表達（overexpress）</button>
+<button id="clearModBtn" class="alt">清除修飾</button>
+<p class="note" id="modMsg"></p></section>
+
+<section class="card"><h2>參數</h2>
+<label>生產速率 α <span class="val" id="alphaVal"></span></label><input id="alpha" type="range" min="0.5" max="10" step="0.1">
+<label>降解速率 δ <span class="val" id="deltaVal"></span></label><input id="delta" type="range" min="0.1" max="2" step="0.05">
+<label>Hill 係數 n（協同性） <span class="val" id="hillVal"></span></label><input id="hill" type="range" min="1" max="6" step="0.1">
+<label>閾值 K（半最大濃度） <span class="val" id="kVal"></span></label><input id="kth" type="range" min="0.2" max="3" step="0.05">
+<p class="note">模型：<code>dxᵢ/dt = α·Π f(調控者) − δ·xᵢ</code>，抑制 <code>f=1/(1+(x/K)ⁿ)</code>，活化 <code>f=(x/K)ⁿ/(1+(x/K)ⁿ)</code>。n 越大，反應越像開關（超敏感）。無調控者的基因以 f=1 恆定生產。</p>
+</section>
+
+<section class="card"><h2>表達量時間序列</h2><canvas id="tsCv" width="520" height="300" aria-label="時間序列圖"></canvas></section>
+<section class="card"><h2>相平面與零斜線（nullcline）</h2><canvas id="phCv" width="520" height="340" aria-label="相平面圖"></canvas>
+<p class="note">雙基因時畫出兩條零斜線（dx/dt=0、dy/dt=0）；交點即不動點。開關網絡有三個交點：兩個穩定（A 高 B 低／A 低 B 高）與中間一個不穩定鞍點——這就是雙穩態與「記憶」的來源。軌跡（白線）會被吸向其中一個穩定點，取決於初始條件。多基因時顯示前兩基因的相投影。</p></section>
+
+<section class="card wide"><h2>網絡編輯器</h2>
+<button id="addGeneBtn">＋ 新增基因</button><button id="delGeneBtn" class="alt">－ 刪除已選基因</button>
+<p><select id="edgeFrom" aria-label="調控者"></select> <select id="edgeType" aria-label="調控類型"><option value="repress">抑制 ⊣</option><option value="activate">活化 →</option></select> <select id="edgeTo" aria-label="被調控者"></select>
+<button id="addEdgeBtn">新增調控邊</button></p>
+<div id="edgeList"></div>
+<p class="note">試試：把開關的 Hill 係數 n 調到 1（雙穩態消失，只剩一個穩態），或把 α 調小——開關就「壞掉」了。這正是合成生物學設計基因電路時要調的參數。</p>
+</section>
+
+<section class="card wide"><h2>怎麼理解？</h2>
+<p><b>雙穩態開關</b>（Gardner 等人，2000 年在大腸桿菌中實作）：兩個基因互相抑制，系統記住自己處於哪個狀態，像細胞分化中「命運決定」的簡化模型；夠強的脈衝可翻轉它。</p>
+<p><b>Repressilator</b>（Elowitz &amp; Leibler，2000）：奇數個抑制環沒有穩定不動點，於是持續振盪——生物時鐘（如晝夜節律、體節形成）的核心原理之一。</p>
+<p class="note">簡化說明：真實基因表現包含轉錄／轉譯兩階段、mRNA 與蛋白質分開、隨機噪聲（分子數少時很重要）、延遲與空間效應；本頁把每個基因濃縮為單一濃度變數、確定性 ODE、所有基因共用同一組 α/δ/n/K，僅供教學理解網絡邏輯。</p>
+</section>
+</main>
+<footer>免責聲明：本頁為教育用途的簡化模擬，參數為無因次示意值，不代表任何真實基因或生物系統，不能用於醫療、研究或工程決策。所有計算皆在本機瀏覽器完成，不蒐集資料。</footer>
+<script>
+'use strict';
+const COLORS=['#38bdf8','#f472b6','#a3e635','#fbbf24','#c084fc','#2dd4bf'];
+const PRESETS={
+ toggle:{label:'雙穩態開關',desc:'A 與 B 互相抑制。依初始條件不同，系統停在「A 高 B 低」或「A 低 B 高」——兩個穩定狀態。按脈衝擾動可翻轉。',
+  genes:['A','B'],edges:[{from:0,to:1,type:'repress'},{from:1,to:0,type:'repress'}],x0:[2.2,0.15],params:{alpha:2.5,delta:1,hill:3,k:1}},
+ repressilator:{label:'Repressilator 振盪器',desc:'A 抑制 B、B 抑制 C、C 抑制 A。奇數環無法同時滿足所有抑制，於是三個基因輪流高表達，持續振盪。',
+  genes:['A','B','C'],edges:[{from:0,to:1,type:'repress'},{from:1,to:2,type:'repress'},{from:2,to:0,type:'repress'}],x0:[2.2,0.15,0.6],params:{alpha:7,delta:1,hill:3,k:1}},
+ activator:{label:'自我活化',desc:'A 活化自己（正回饋）加上基礎生產，可形成低／高兩個狀態；B 被 A 活化，作為讀出。',
+  genes:['A','B'],edges:[{from:0,to:0,type:'activate'},{from:0,to:1,type:'activate'}],x0:[0.25,0.05],params:{alpha:3,delta:1,hill:3,k:1}},
+ cascade:{label:'活化級聯',desc:'A→B→C 依序活化，訊號逐級傳遞並放大／延遲；A 無調控者，恆定生產。',
+  genes:['A','B','C'],edges:[{from:0,to:1,type:'activate'},{from:1,to:2,type:'activate'}],x0:[0.1,0.05,0.02],params:{alpha:2.5,delta:1,hill:2,k:1}}
+};
+function hillRepression(x,K,n){const r=Math.pow(Math.max(0,x)/K,n);return 1/(1+r);}
+function hillActivation(x,K,n){const r=Math.pow(Math.max(0,x)/K,n);return r/(1+r);}
+// mods: {index:'ko'|'oe'} ; ko = no production, oe = extra constant production
+function derivatives(x,net,p,mods){
+ mods=mods||{};
+ return x.map((xi,i)=>{
+  if(mods[i]==='ko')return -p.delta*xi;
+  let f=1,has=false;
+  for(const e of net.edges){if(e.to===i){has=true;f*=e.type==='repress'?hillRepression(x[e.from],p.k,p.hill):hillActivation(x[e.from],p.k,p.hill);}}
+  let prod=p.alpha*f;
+  if(net.basal)prod+=net.basal;
+  if(mods[i]==='oe')prod+=3;
+  return prod-p.delta*xi;
+ });
+}
+function rk4Step(x,net,p,dt,mods){
+ const k1=derivatives(x,net,p,mods);
+ const x2=x.map((v,i)=>v+k1[i]*dt/2),k2=derivatives(x2,net,p,mods);
+ const x3=x.map((v,i)=>v+k2[i]*dt/2),k3=derivatives(x3,net,p,mods);
+ const x4=x.map((v,i)=>v+k3[i]*dt),k4=derivatives(x4,net,p,mods);
+ return x.map((v,i)=>Math.max(0,v+dt*(k1[i]+2*k2[i]+2*k3[i]+k4[i])/6));
+}
+function simulate(x0,net,p,T,dt,mods){dt=dt||0.02;let x=x0.slice(),hist=[{t:0,x:x.slice()}];
+ for(let t=0;t<T-1e-9;t+=dt){x=rk4Step(x,net,p,dt,mods);hist.push({t:t+dt,x:x.slice()});}
+ return{x,hist};}
+function isSteady(x,net,p,mods,eps){eps=eps||1e-3;return derivatives(x,net,p,mods).every(d=>Math.abs(d)<eps);}
+function derivativeNorm(x,net,p,mods){return Math.max(...derivatives(x,net,p,mods).map(Math.abs));}
+// nullcline for 2-gene mutual regulation: x as function of y (dx/dt=0) etc.
+function nullclinePoints(net,p,axis,maxV,n){
+ maxV=maxV||3.2;n=n||80;const pts=[];
+ for(let i=0;i<=n;i++){const v=maxV*i/n;
+  // solve production of gene `axis` given other gene = v (assume single regulator edge from other)
+  const e=net.edges.find(ed=>ed.to===axis&&ed.from===1-axis);
+  let f=1;if(e)f=e.type==='repress'?hillRepression(v,p.k,p.hill):hillActivation(v,p.k,p.hill);
+  const self=(p.alpha*f+(net.basal||0))/p.delta;
+  pts.push(axis===0?{x:self,y:v}:{x:v,y:self});
+ }
+ return pts;
+}
+const state={preset:'toggle',net:null,params:null,x:[],t:0,playing:true,speed:1,selected:0,mods:{},history:[],trail:[]};
+function cloneNet(pr){return{genes:pr.genes.slice(),edges:pr.edges.map(e=>({...e})),basal:pr===PRESETS.activator?0.08:0};}
+function loadPreset(id){
+ const pr=PRESETS[id];if(!pr)return false;
+ state.preset=id;state.net=cloneNet(pr);state.params={...pr.params};state.x=pr.x0.slice();
+ state.t=0;state.selected=0;state.mods={};state.history=[{t:0,x:state.x.slice()}];state.trail=[state.x.slice()];
+ syncUI();return true;
+}
+function reset(){const pr=PRESETS[state.preset];
+ if(state.net.genes.length===pr.genes.length&&state.preset)state.x=pr.x0.slice();else state.x=state.net.genes.map(()=>0.2);
+ state.t=0;state.history=[{t:0,x:state.x.slice()}];state.trail=[state.x.slice()];draw();}
+function step(dt){state.x=rk4Step(state.x,state.net,state.params,dt,state.mods);state.t+=dt;
+ state.history.push({t:state.t,x:state.x.slice()});if(state.history.length>900)state.history.shift();
+ state.trail.push(state.x.slice());if(state.trail.length>400)state.trail.shift();}
+function pulse(){ // push selected gene up / others down to flip toggle
+ state.x=state.x.map((v,i)=>i===state.selected?Math.max(v,2.4):Math.min(v,0.12));draw();}
+function setMod(i,mode){if(mode)state.mods[i]=mode;else delete state.mods[i];draw();}
+// ---------- UI ----------
+const $=id=>document.getElementById(id);
+const ctxs={};['netCv','tsCv','phCv'].forEach(id=>{const c=$(id);ctxs[id]=c&&c.getContext?c.getContext('2d'):null;});
+function nodePos(i,n,W,H){const a=-Math.PI/2+i*2*Math.PI/Math.max(1,n);const R=Math.min(W,H)*0.34;
+ return n===1?{x:W/2,y:H/2}:{x:W/2+R*Math.cos(a),y:H/2+R*Math.sin(a)};}
+function drawNet(){const c=ctxs.netCv;if(!c)return;const W=520,H=380;c.clearRect(0,0,W,H);
+ const n=state.net.genes.length,pos=state.net.genes.map((_,i)=>nodePos(i,n,W,H));
+ for(const e of state.net.edges){const a=pos[e.from],b=pos[e.to];c.strokeStyle=e.type==='repress'?'#f87171':'#4ade80';c.lineWidth=2.5;c.beginPath();
+  if(e.from===e.to){c.arc(a.x,a.y-44,22,0,2*Math.PI);c.stroke();continue;}
+  const dx=b.x-a.x,dy=b.y-a.y,L=Math.hypot(dx,dy)||1,ux=dx/L,uy=dy/L;
+  c.moveTo(a.x+ux*36,a.y+uy*36);c.lineTo(b.x-ux*38,b.y-uy*38);c.stroke();
+  const hx=b.x-ux*38,hy=b.y-uy*38;c.beginPath();
+  if(e.type==='repress'){c.moveTo(hx-uy*10,hy+ux*10);c.lineTo(hx+uy*10,hy-ux*10);}
+  else{c.moveTo(hx,hy);c.lineTo(hx-ux*13-uy*7,hy-uy*13+ux*7);c.moveTo(hx,hy);c.lineTo(hx-ux*13+uy*7,hy-uy*13-ux*7);}
+  c.stroke();}
+ state.net.genes.forEach((g,i)=>{const p=pos[i],v=Math.min(1,state.x[i]/3);
+  c.beginPath();c.arc(p.x,p.y,34,0,2*Math.PI);c.fillStyle=COLORS[i%6];c.globalAlpha=0.25+0.75*v;c.fill();c.globalAlpha=1;
+  c.lineWidth=i===state.selected?4:2;c.strokeStyle=i===state.selected?'#fff':'#475569';c.stroke();
+  c.fillStyle='#0f172a';c.font='bold 20px system-ui';c.textAlign='center';c.fillText(g,p.x,p.y+2);
+  c.font='13px system-ui';c.fillStyle='#e2e8f0';c.fillText(state.x[i].toFixed(2)+(state.mods[i]==='ko'?' KO':state.mods[i]==='oe'?' OE':''),p.x,p.y+52);});
+}
+function drawTS(){const c=ctxs.tsCv;if(!c)return;const W=520,H=300;c.clearRect(0,0,W,H);
+ c.strokeStyle='#334155';c.strokeRect(44,12,W-56,H-48);c.fillStyle='#94a3b8';c.font='12px system-ui';c.textAlign='right';
+ const ymax=Math.max(3,state.params.alpha/state.params.delta*1.05);
+ for(let g=0;g<=3;g++){const y=12+(H-48)*(1-g/3);c.fillText((ymax*g/3).toFixed(1),40,y+4);
+  c.strokeStyle='#1e293b';c.beginPath();c.moveTo(44,y);c.lineTo(W-12,y);c.stroke();}
+ const h=state.history;if(h.length<2)return;const t1=h[h.length-1].t,t0=Math.max(0,t1-40);
+ state.net.genes.forEach((g,i)=>{c.strokeStyle=COLORS[i%6];c.lineWidth=2.2;c.beginPath();let started=false;
+  for(const pt of h){if(pt.t<t0)continue;const px=44+(W-56)*(pt.t-t0)/40,py=12+(H-48)*(1-Math.min(1,pt.x[i]/ymax));
+   started?c.lineTo(px,py):c.moveTo(px,py);started=true;}c.stroke();
+  c.fillStyle=COLORS[i%6];c.textAlign='left';c.fillText(g,50+i*34,26);});
+ c.fillStyle='#94a3b8';c.fillText('最近 40 時間單位',44,H-8);}
+function drawPhase(){const c=ctxs.phCv;if(!c)return;const W=520,H=340;c.clearRect(0,0,W,H);
+ const maxV=3.4,X=v=>48+(W-64)*v/maxV,Y=v=>H-42-(H-60)*v/maxV;
+ c.strokeStyle='#334155';c.strokeRect(48,18,W-64,H-60);
+ c.fillStyle='#94a3b8';c.font='13px system-ui';c.textAlign='center';
+ c.fillText((state.net.genes[0]||'x')+' 表達量',W/2,H-10);
+ c.save();c.translate(15,H/2);c.rotate(-Math.PI/2);c.fillText((state.net.genes[1]||'y')+' 表達量',0,0);c.restore();
+ if(state.net.genes.length===2){
+  [['#38bdf8',0],['#f472b6',1]].forEach(([col,axis])=>{c.strokeStyle=col;c.lineWidth=2;c.beginPath();
+   nullclinePoints(state.net,state.params,axis,maxV,90).forEach((p,i)=>{const px=X(Math.min(maxV,p.x)),py=Y(Math.min(maxV,p.y));i?c.lineTo(px,py):c.moveTo(px,py);});c.stroke();});
+ }
+ if(state.trail.length>1&&state.net.genes.length>=2){c.strokeStyle='rgba(255,255,255,.75)';c.lineWidth=1.6;c.beginPath();
+  state.trail.forEach((x,i)=>{const px=X(Math.min(maxV,x[0])),py=Y(Math.min(maxV,x[1]));i?c.lineTo(px,py):c.moveTo(px,py);});c.stroke();}
+ if(state.net.genes.length>=2){c.fillStyle='#fff';c.beginPath();c.arc(X(Math.min(maxV,state.x[0])),Y(Math.min(maxV,state.x[1])),5,0,2*Math.PI);c.fill();}
+}
+function draw(){drawNet();drawTS();drawPhase();
+ $('timeV').textContent=state.t.toFixed(1);
+ const steady=isSteady(state.x,state.net,state.params,state.mods,2e-3);
+ $('steadyV').textContent=steady?'✅ 已達穩態（|dx/dt| 很小）':'⏳ 演化中（max|dx/dt|='+derivativeNorm(state.x,state.net,state.params,state.mods).toFixed(3)+'）';
+ $('exprV').textContent=state.net.genes.map((g,i)=>g+'='+state.x[i].toFixed(2)).join('　');
+ $('selName').textContent=state.net.genes[state.selected]||'—';
+ const mods=Object.entries(state.mods).map(([i,m])=>state.net.genes[i]+(m==='ko'?' 已敲除':' 過表達中')).join('、');
+ $('modMsg').textContent=mods||'目前無敲除／過表達。';
+}
+function syncUI(){
+ $('presetDesc').textContent=PRESETS[state.preset].desc;
+ $('alpha').value=state.params.alpha;$('delta').value=state.params.delta;$('hill').value=state.params.hill;$('kth').value=state.params.k;
+ updateParamLabels();refreshEditor();draw();
+}
+function updateParamLabels(){$('alphaVal').textContent=state.params.alpha.toFixed(1);$('deltaVal').textContent=state.params.delta.toFixed(2);
+ $('hillVal').textContent=state.params.hill.toFixed(1);$('kVal').textContent=state.params.k.toFixed(2);}
+function refreshEditor(){
+ const opts=state.net.genes.map((g,i)=>'<option value="'+i+'">'+g+'</option>').join('');
+ $('edgeFrom').innerHTML=opts;$('edgeTo').innerHTML=opts;
+ if(state.net.genes.length>1)$('edgeTo').value='1';
+ $('edgeList').innerHTML=state.net.edges.length?state.net.edges.map((e,i)=>
+  '<div class="edgeRow"><span>'+state.net.genes[e.from]+(e.type==='repress'?' ⊣ ':' → ')+state.net.genes[e.to]+'</span><button class="alt" data-del-edge="'+i+'">刪除</button></div>').join('')
+  :'<p class="note">目前沒有調控邊：所有基因恆定生產至 α/δ。</p>';
+ document.querySelectorAll('[data-del-edge]').forEach(b=>b.addEventListener('click',()=>{state.net.edges.splice(+b.dataset.delEdge,1);refreshEditor();draw();}));
+}
+document.querySelectorAll('[data-preset]').forEach(b=>b.addEventListener('click',()=>loadPreset(b.dataset.preset)));
+$('playBtn').addEventListener('click',()=>{state.playing=!state.playing;$('playBtn').textContent=state.playing?'⏸ 暫停':'▶ 播放';});
+$('resetBtn').addEventListener('click',reset);
+$('pulseBtn').addEventListener('click',pulse);
+$('speed').addEventListener('input',e=>{state.speed=+e.target.value;$('speedVal').textContent=state.speed+'×';});
+[['alpha','alpha'],['delta','delta'],['hill','hill'],['kth','k']].forEach(([id,key])=>{
+ $(id).addEventListener('input',e=>{state.params[key]=+e.target.value;updateParamLabels();draw();});});
+$('koBtn').addEventListener('click',()=>setMod(state.selected,'ko'));
+$('oeBtn').addEventListener('click',()=>setMod(state.selected,'oe'));
+$('clearModBtn').addEventListener('click',()=>{state.mods={};draw();});
+$('addGeneBtn').addEventListener('click',()=>{if(state.net.genes.length>=6)return;
+ const name='ABCDEF'[state.net.genes.length];state.net.genes.push(name);state.x.push(0.2);refreshEditor();draw();});
+$('delGeneBtn').addEventListener('click',()=>{if(state.net.genes.length<=1)return;const i=state.selected;
+ state.net.genes.splice(i,1);state.x.splice(i,1);
+ state.net.edges=state.net.edges.filter(e=>e.from!==i&&e.to!==i).map(e=>({from:e.from>i?e.from-1:e.from,to:e.to>i?e.to-1:e.to,type:e.type}));
+ state.mods={};state.selected=0;refreshEditor();draw();});
+$('addEdgeBtn').addEventListener('click',()=>{const from=+$('edgeFrom').value,to=+$('edgeTo').value,type=$('edgeType').value;
+ if(!state.net.edges.some(e=>e.from===from&&e.to===to&&e.type===type))state.net.edges.push({from,to,type});
+ refreshEditor();draw();});
+function pickNode(ev){const cv=$('netCv'),r=cv.getBoundingClientRect();if(!r.width)return;
+ const px=(ev.clientX-r.left)*520/r.width,py=(ev.clientY-r.top)*380/r.height;
+ state.net.genes.forEach((g,i)=>{const p=nodePos(i,state.net.genes.length,520,380);
+  if(Math.hypot(px-p.x,py-p.y)<42)state.selected=i;});draw();}
+$('netCv').addEventListener('pointerdown',pickNode);
+let last=0;
+function frame(ts){requestAnimationFrame(frame);if(!state.playing)return;
+ const dtReal=Math.min(0.05,last?(ts-last)/1000:0.016);last=ts;
+ let simDt=dtReal*1.6*state.speed;const h=0.02;
+ while(simDt>0){step(Math.min(h,simDt));simDt-=h;}
+ draw();}
+loadPreset('toggle');
+if(typeof requestAnimationFrame==='function')requestAnimationFrame(frame);
+window.__app={PRESETS,hillRepression,hillActivation,derivatives,rk4Step,simulate,isSteady,derivativeNorm,nullclinePoints,loadPreset,reset,step,pulse,setMod,state,nodePos};
+</script></body></html>
