@@ -1,6 +1,6 @@
 # 基因調控網絡模擬器｜開關與振盪器
 
-Live: https://kavalan-whisky.github.io/gene-networks/
+Live: https://whiskyboss.github.io/gene-networks/
 
 Interactive gene regulatory network editor/simulator (zh-Hant UI, single-file, no dependencies).
 
